@@ -7,6 +7,10 @@
 
 Использование:
     python scripts/generate_practical_compact.py --data scripts/data_practical_0201_s21.json --work 2
+
+Шапка (ПМ.02 / МДК / профессия / группы / часы) по умолчанию не выводится
+(компактный вид, решение владельца 2026-12-04); включается полем
+"header": true у работы или в корне data-JSON.
 """
 import argparse
 import json
@@ -21,6 +25,16 @@ from docx.oxml.ns import qn
 FONT = "Times New Roman"
 BODY = 12
 TBL = 9
+
+
+def header_enabled(work, meta):
+    """Выводить ли шапку (ПМ.02 / МДК / профессия / группы / часы).
+
+    По умолчанию выключено — компактный вид, как в работах № 4–7 (решение
+    владельца 2026-12-04). Включается полем "header": true у работы или в
+    корне data-JSON.
+    """
+    return bool(work.get("header", meta.get("header", False)))
 
 
 def setup(doc):
@@ -136,12 +150,15 @@ def build_work(work, meta):
     setup(doc)
 
     para(doc, "ПРАКТИЧЕСКАЯ РАБОТА № {}".format(work["number"]), bold=True, size=14, indent=False)
-    mixed(doc, meta.get("pm_code", "ПМ.02") + " ", "«{}»".format(meta["pm_name"]))
-    mixed(doc, meta.get("mdk_label", "МДК") + " " + meta["mdk_code"] + " ", "«{}»".format(meta["mdk_name"]))
-    mixed(doc, "Профессия ", meta["profession"])
-    mixed(doc, "Группы {} ".format(meta["groups"]),
-          "· {} курс · {} семестр".format(meta["course"], meta["semester"]))
-    para(doc, "Количество часов: {}".format(work["hours"]), bold=True, indent=False)
+    # Шапка — опциональна: по умолчанию не выводится (компактный вид,
+    # решение владельца 2026-12-04), включается полем "header": true.
+    if header_enabled(work, meta):
+        mixed(doc, meta.get("pm_code", "ПМ.02") + " ", "«{}»".format(meta["pm_name"]))
+        mixed(doc, meta.get("mdk_label", "МДК") + " " + meta["mdk_code"] + " ", "«{}»".format(meta["mdk_name"]))
+        mixed(doc, "Профессия ", meta["profession"])
+        mixed(doc, "Группы {} ".format(meta["groups"]),
+              "· {} курс · {} семестр".format(meta["course"], meta["semester"]))
+        para(doc, "Количество часов: {}".format(work["hours"]), bold=True, indent=False)
 
     mixed(doc, "Тема: ", work["topic"])
     mixed(doc, "Цель работы: ", work["goal"])

@@ -12,6 +12,10 @@ CLI:
 
 Зависимости: python-docx (stdlib +
 python-docx). Хардкодов путей нет.
+
+Шапка (ПМ.02 / МДК / профессия / группы / часы) по умолчанию НЕ выводится
+(компактный вид, решение владельца 2026-12-04); включается полем
+"header": true у работы или в корне data-JSON.
 """
 
 import argparse
@@ -27,6 +31,16 @@ from docx.shared import Cm, Pt
 FONT = "Times New Roman"
 BODY_PT = 12
 HEAD_PT = 14
+
+
+def header_enabled(work, meta):
+    """Выводить ли шапку (ПМ.02 / МДК / профессия / группы / часы).
+
+    По умолчанию выключено — компактный вид, как в работах № 4–7 (решение
+    владельца 2026-12-04). Включается полем "header": true у работы или в
+    корне data-JSON; работы № 1–3 в data_practical_0201_s21.json помечены явно.
+    """
+    return bool(work.get("header", meta.get("header", False)))
 
 
 def _set_defaults(doc):
@@ -120,21 +134,26 @@ def build_work(doc, work, meta):
     """Собирает один документ практической работы в doc."""
     _set_defaults(doc)
 
-    # Шапка (без титульного листа). Оформление по правкам владельца 2026-11-02:
-    # выравнивание слева; начальный фрагмент каждой строки полужирный;
-    # пустая строка перед «Тема» не ставится.
-    pm_code = meta["pm_code"] or "ПМ.02"
-    prof = meta["profession"]
-    prof_code, _, prof_rest = prof.partition(" ")
+    # Заголовок работы — выводится всегда.
     _para(doc, "ПРАКТИЧЕСКАЯ РАБОТА № {}".format(work["number"]),
           center=False, bold=True, size=HEAD_PT, indent=False)
-    _mixed(doc, pm_code + " ", meta["pm_name"], wrap_q=True)
-    _mixed(doc, "МДК {} ".format(meta["mdk_code"]), meta["mdk_name"], wrap_q=True)
-    _mixed(doc, "Профессия {} ".format(prof_code), prof_rest)
-    _mixed(doc, "Группы {} ".format(meta["groups"]),
-           "· {} курс · {} семестр".format(meta["course"], meta["semester"]))
-    _para(doc, "Количество часов: {}".format(work["hours"]),
-          center=False, bold=True, indent=False)
+
+    # Шапка (ПМ.02 / МДК / профессия / группы / часы) — опциональна: по
+    # умолчанию не выводится (компактный вид, решение владельца 2026-12-04),
+    # включается полем "header": true. Оформление по правкам владельца
+    # 2026-11-02: выравнивание слева; начальный фрагмент каждой строки
+    # полужирный; пустая строка перед «Тема» не ставится.
+    if header_enabled(work, meta):
+        pm_code = meta["pm_code"] or "ПМ.02"
+        prof = meta["profession"]
+        prof_code, _, prof_rest = prof.partition(" ")
+        _mixed(doc, pm_code + " ", meta["pm_name"], wrap_q=True)
+        _mixed(doc, "МДК {} ".format(meta["mdk_code"]), meta["mdk_name"], wrap_q=True)
+        _mixed(doc, "Профессия {} ".format(prof_code), prof_rest)
+        _mixed(doc, "Группы {} ".format(meta["groups"]),
+               "· {} курс · {} семестр".format(meta["course"], meta["semester"]))
+        _para(doc, "Количество часов: {}".format(work["hours"]),
+              center=False, bold=True, indent=False)
 
     blocks = [
         ("Тема:", [work["topic"]], "inline"),
