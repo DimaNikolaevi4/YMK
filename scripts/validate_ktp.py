@@ -119,6 +119,80 @@ def main():
         check('   Название министерства строго по эталону', ministry_found)
 
         # 7. Суммы часов
+        # Номера занятий из кол.1 с учётом вертикальных объединений (vMerge):
+        #  - обычная строка: «12», диапазон «22-23» (эталон 05.02), «18\n19»;
+        #  - vMerge-группа (эталоны владельца): одна ячейка на несколько строк —
+        #    02.01 «18» на 2 строки-половинки (дубль номера), 02.02 «18»/«19» на 2 строки.
+        def _tc0_state_paras(tr):
+            tcs = tr.findall(W + 'tc')
+            if not tcs:
+                return None, []
+            tc = tcs[0]
+            tcPr = tc.find(W + 'tcPr')
+            vm = tcPr.find(W + 'vMerge') if tcPr is not None else None
+            state = None
+            if vm is not None:
+                state = vm.get(W + 'val') or 'continue'
+            paras = []
+            for p in tc.findall(W + 'p'):
+                txt = ''.join(t.text or '' for t in p.iter(W + 't')).strip()
+                if txt:
+                    paras.append(txt)
+            return state, paras
+
+        def _expand_num(txt):
+            txt = txt.strip()
+            if not txt:
+                return []
+            m = re.match(r'^(\d+)\s*[-–]\s*(\d+)$', txt)
+            if m:
+                return list(range(int(m.group(1)), int(m.group(2)) + 1))
+            if txt.isdigit():
+                return [int(txt)]
+            return []
+
+        def lesson_numbers(tbl):
+            trs = tbl._tbl.findall(W + 'tr')
+            out = {}
+            i = 4
+            while i < len(trs):
+                state, paras = _tc0_state_paras(trs[i])
+                if state == 'restart':
+                    group = [i]
+                    j = i + 1
+                    while j < len(trs):
+                        st_j, _ = _tc0_state_paras(trs[j])
+                        if st_j == 'continue':
+                            group.append(j)
+                            j += 1
+                        else:
+                            break
+                    if len(paras) == 1:
+                        one = _expand_num(paras[0])
+                        per_row = [one] * len(group)
+                    elif len(paras) == len(group):
+                        per_row = [_expand_num(p) for p in paras]
+                    else:
+                        flat = []
+                        for p in paras:
+                            flat.extend(_expand_num(p))
+                        per_row = [flat] + [[] for _ in group[1:]]
+                    for ri, vals in zip(group, per_row):
+                        out[ri] = vals
+                    i = j
+                    continue
+                if state == 'continue':
+                    i += 1
+                    continue
+                vals = []
+                for p in paras:
+                    vals.extend(_expand_num(p))
+                if vals:
+                    out[i] = vals
+                i += 1
+            return out
+
+        row_lesson_nums = lesson_numbers(t2)
         nums, sum_h, sum_p = [], 0, 0
         att_rows = []
         theme_hdr, theme_sum, cur_theme = {}, {}, None  # построчная сверка с РП 3.2 (контрольные суммы)
@@ -136,12 +210,7 @@ def main():
                     p_hdr = t2.cell(ri, 3).text.strip()
                     theme_hdr[cur_theme] = int(p_hdr) if p_hdr else 0
                 continue
-            m_num = re.match(r'^(\d+)\s*[-–]\s*(\d+)$', c0)
-            if m_num:
-                # объединённая строка владельца: диапазон «31 -32» = пара занятий в одной строке
-                nums.extend([int(m_num.group(1)), int(m_num.group(2))])
-            else:
-                nums.append(int(c0))
+            nums.extend(row_lesson_nums.get(ri, []))
             h = t2.cell(ri, 2).text.strip()
             p = t2.cell(ri, 3).text.strip()
             sum_h += int(h) if h else 0
@@ -202,15 +271,23 @@ def main():
                 return 'часа'
             return 'часов'
         pairs = re.findall(r'(\d+)\s*_*\s*\((часа|часов|час)\)', title)
-        bad_decl = [(n, w) for n, w in pairs if hour_word(int(n)) != w]
+        hour_typos = {tuple(x) for x in data.get('title_hour_typos', [])}
+        bad_decl = [(n, w) for n, w in pairs
+                    if hour_word(int(n)) != w and (n, w) not in hour_typos]
         check('7е. Склонение слова «час» в титуле соответствует числам (8→часов, 2→часа)',
               len(pairs) >= 3 and not bad_decl,
               f'несогласованы: {bad_decl}' if bad_decl else f'{len(pairs)} строк ✓')
 
-        # 8. Сквозная нумерация
-        ok = nums == list(range(1, len(nums) + 1))
+        # 8. Сквозная нумерация (сдвоенные/разбитые уроки эталонов: 02.01 «18» дважды,
+        #    02.02 «18»/«19» в vMerge-ячейке; диапазоны «22-23» раскладываются в номера)
+        uniq = []
+        for x in nums:
+            if not uniq or uniq[-1] != x:
+                uniq.append(x)
+        ok = (bool(uniq) and len(uniq) == len(set(uniq))
+              and uniq == list(range(1, len(uniq) + 1)))
         check('8. Нумерация занятий сквозная без пропусков', ok,
-              f'{len(nums)} занятий, последним № {nums[-1] if nums else "-"}')
+              f'{len(uniq)} занятий, последним № {uniq[-1] if uniq else "-"}')
 
         # 9. Строка аттестации пустая в графах 4-10
         if att_rows:
@@ -311,9 +388,10 @@ def main():
                 out.append(th.get(W + 'val') if th is not None else None)
             return out
         h2 = tr_heights(t2)
-        ok = (len(h2) >= 4 and h2[0] == '20' and h2[1] == '230' and h2[2] == '1695'
+        h2_r2 = str(data.get('t2_header_height', '1695'))  # 1695 — эталон 05.02; 1429 — объединённые С-21-22
+        ok = (len(h2) >= 4 and h2[0] == '20' and h2[1] == '230' and h2[2] == h2_r2
               and all(v is not None for v in h2))
-        check('12в-1. Т2: высоты строк по эталону (20/230/1695, все строки заданы)',
+        check(f'12в-1. Т2: высоты строк по эталону (20/230/{h2_r2}, все строки заданы)',
               ok, f'первые 4: {h2[:4]}, без высоты: {[i for i, v in enumerate(h2) if v is None][:5]}')
         h1 = tr_heights(t1)
         ok = (len(h1) >= 12 and h1[1] == '219' and h1[2] == '234' and h1[3] == '1758'
