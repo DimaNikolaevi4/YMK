@@ -195,6 +195,7 @@ def main():
         row_lesson_nums = lesson_numbers(t2)
         nums, sum_h, sum_p = [], 0, 0
         att_rows = []
+        att_prep_sum = 0  # практ.подготовка в строке аттестации (03.01: 2 ч ДЗ = 106)
         theme_hdr, theme_sum, cur_theme = {}, {}, None  # построчная сверка с РП 3.2 (контрольные суммы)
         for ri in range(4, len(t2.rows)):
             c0 = t2.cell(ri, 0).text.strip()
@@ -215,13 +216,17 @@ def main():
             p = t2.cell(ri, 3).text.strip()
             sum_h += int(h) if h else 0
             sum_p += int(p) if p else 0
-            if cur_theme:
-                theme_sum[cur_theme] = theme_sum.get(cur_theme, 0) + (int(p) if p else 0)
-            if 'зачет' in c1.lower() or 'зачёт' in c1.lower() or 'экзамен' in c1.lower():
+            is_att = ('зачет' in c1.lower() or 'зачёт' in c1.lower() or 'экзамен' in c1.lower())
+            if is_att:
+                # Часы ДЗ в кол.4 — часть практ.подготовки МДК (03.01: 104 занятия + 2 ДЗ = 106),
+                # но НЕ добавляются к последней теме в 7ж.
+                att_prep_sum += int(p) if p else 0
                 att_rows.append((ri, c1, h, p,
                                  t2.cell(ri, 4).text.strip(), t2.cell(ri, 5).text.strip(),
                                  t2.cell(ri, 6).text.strip(), t2.cell(ri, 7).text.strip(),
                                  t2.cell(ri, 8).text.strip(), t2.cell(ri, 9).text.strip()))
+            elif cur_theme:
+                theme_sum[cur_theme] = theme_sum.get(cur_theme, 0) + (int(p) if p else 0)
         check('7а. Σ часов занятий = общему объёму МДК',
               sum_h == data['total_hours'], f'{sum_h} != {data["total_hours"]}' if sum_h != data['total_hours'] else f'{sum_h} ч')
         check('7б. Σ практики (строки занятий) = практике МДК по РП, табл. 3.2',
@@ -234,10 +239,11 @@ def main():
         check('7ж. По КАЖДОЙ теме: Σ практики занятий = значению заголовка темы (построчный перенос из РП 3.2)',
               bool(theme_hdr) and not bad_themes,
               f'несходятся: {bad_themes}' if bad_themes else f'{len(theme_hdr)} тем ✓')
-        check('7з. Σ кол.4 заголовков тем = практ.подготовке МДК (дублирует Σ по занятиям)',
-              sum(theme_hdr.values()) == data.get('practical_prep_hours', data['practice_hours']),
-              f'{sum(theme_hdr.values())} != {data.get("practical_prep_hours", data["practice_hours"])}'
-              if sum(theme_hdr.values()) != data.get('practical_prep_hours', data['practice_hours']) else f'{sum(theme_hdr.values())} ч')
+        check('7з. Σ кол.4 заголовков тем + ДЗ = практ.подготовке МДК',
+              sum(theme_hdr.values()) + att_prep_sum == data.get('practical_prep_hours', data['practice_hours']),
+              f'{sum(theme_hdr.values())}+{att_prep_sum} != {data.get("practical_prep_hours", data["practice_hours"])}'
+              if sum(theme_hdr.values()) + att_prep_sum != data.get('practical_prep_hours', data['practice_hours'])
+              else f'{sum(theme_hdr.values())}+{att_prep_sum} ч' if att_prep_sum else f'{sum(theme_hdr.values())} ч')
         th = data.get('theory_hours', 0)
         att_h = data.get('attestation', {}).get('hours', 0)
         check('7в. Теория + практика + аттестация = общий объём',
@@ -289,12 +295,21 @@ def main():
         check('8. Нумерация занятий сквозная без пропусков', ok,
               f'{len(uniq)} занятий, последним № {uniq[-1] if uniq else "-"}')
 
-        # 9. Строка аттестации пустая в графах 4-10
+        # 9. Строка аттестации пустая в графах 4-10.
+        #    Если по данным у МДК нет собственной аттестации (04.02/04.03 ОТП-41),
+        #    проверяем отсутствие строки (чтобы сохранить 29 проверок).
+        att_data = data.get('attestation', {}) or {}
+        has_att_expected = bool(att_data.get('form')) or int(att_data.get('hours', 0) or 0) > 0
         if att_rows:
             ri, name, h, p, vid, okc, pk, mat, zad, kontr = att_rows[-1]
             empty_ok = all(x == '' for x in (vid, okc, pk, mat, zad, kontr))
             check('9. Аттестация: номер/название/часы есть, графы 5-10 пусты (эталон)',
                   empty_ok, f'строка «{name}»: вид={vid!r}, ок={okc!r}, контроль={kontr!r}')
+        else:
+            check('9. Аттестация: номер/название/часы есть, графы 5-10 пусты (эталон)',
+                  not has_att_expected,
+                  'аттестация по МДК не предусмотрена — строки нет'
+                  if not has_att_expected else 'строка аттестации отсутствует, хотя ожидалась')
 
         # 10. Литература
         def year_of(s):
@@ -329,56 +344,66 @@ def main():
         check('11б. Весь видимый текст Times New Roman', not bad_fonts, str(bad_fonts))
 
         # 12. Таблица 1 и высоты строк (по исправленному образцу эталона 05.02)
-        # 12а. Строка «Компл. дифф. зачет»: часы в графе 6, остальные графы пустые
+        # 12а. Строка «Компл. дифф. зачет»: часы в графе 6, остальные графы пустые.
+        #      Если по данным у МДК нет собственной аттестации (04.02/04.03 ОТП-41),
+        #      строки в Т1 быть не должно (проверка остаётся, чтобы сохранить 29 проверок).
         att_t1 = None
         for ri in range(4, len(t1.rows)):
             c0 = t1.cell(ri, 0).text.strip()
             if c0.lower().startswith(('компл', 'дифф')):
                 att_t1 = [t1.cell(ri, c).text.strip() for c in range(12)]
                 break
-        ok = (att_t1 is not None
-              and att_t1[0].lower().startswith(('компл', 'дифф'))
-              and att_t1[5] == str(data.get('attestation', {}).get('hours', 2))
-              and all(att_t1[c] == '' for c in (1, 2, 3, 4, 6, 7, 8, 9, 10, 11)))
+        att_data = data.get('attestation', {}) or {}
+        att_expected_h = int(att_data.get('hours', 0) or 0)
+        has_att_expected = bool(att_data.get('form')) or att_expected_h > 0
+        if not has_att_expected:
+            ok = att_t1 is None
+            att_detail = ('аттестация по МДК не предусмотрена — строки Т1 нет'
+                          if ok else f'лишняя строка аттестации: {att_t1}')
+        else:
+            ok = (att_t1 is not None
+                  and att_t1[0].lower().startswith(('компл', 'дифф'))
+                  and att_t1[5] == str(att_expected_h)
+                  and all(att_t1[c] == '' for c in (1, 2, 3, 4, 6, 7, 8, 9, 10, 11)))
+            att_detail = str(att_t1) if not ok else ''
         check('12а. Т1: строка «Компл./Дифф. зачет» — часы в графе 6, остальные графы пусты (эталон)',
-              ok, str(att_t1) if not ok else '')
+              ok, att_detail)
         # 12б. Суммы Т1: Σ объёмов семестров = Всего (КДЗ внутри семестра проведения);
         #      графа «Теоретические занятия» Всего = Σ теорий семестров + КДЗ; практика = РП
-        if att_t1 is not None:
-            sems_t1 = []
-            for ri in range(5, len(t1.rows)):
-                c0 = t1.cell(ri, 0).text.strip()
-                if c0 == 'МДК ' + data['mdk_code']:
-                    sems_t1.append([t1.cell(ri, c).text.strip() for c in range(12)])
-            tot_row = None
-            for ri in range(len(t1.rows) - 1, 4, -1):
-                if t1.cell(ri, 0).text.strip() == 'Всего':
-                    tot_row = [t1.cell(ri, c).text.strip() for c in range(12)]
-                    break
-            att_h = data.get('attestation', {}).get('hours', 0)
-            ok_tot = (sum(int(r[3]) for r in sems_t1) == data['total_hours']
-                      and tot_row is not None and int(tot_row[3]) == data['total_hours'])
-            check('12б-1. Т1: Σ объёмов семестров = Всего = total_hours (КДЗ внутри семестра проведения)',
-                  ok_tot, f'семестры {[r[3] for r in sems_t1]} vs {tot_row[3] if tot_row else "-"}')
-            ok_th = tot_row is not None and int(tot_row[5]) == (
-                sum(int(r[5]) for r in sems_t1) + att_h)
-            check('12б-2. Т1: теория Всего = Σ теорий семестров + КДЗ',
-                  ok_th, f'{tot_row[5] if tot_row else "-"} != {sum(int(r[5]) for r in sems_t1)}+{att_h}'
-                  if not ok_th else '')
-            ok_pr = tot_row is not None and int(tot_row[7]) == data['practice_hours']
-            check('12б-3. Т1: практика Всего = практике МДК по РП', ok_pr,
-                  f'{tot_row[7] if tot_row else "-"} != {data["practice_hours"]}' if not ok_pr else '')
-            # 12б-4. Посеместровая арифметика: объём семестра проведения КДЗ = теория + практ + КДЗ;
-            #        для остальных семестров объём = теория + практ (ловит разрыв «16+48 ≠ 66»)
-            kdz_sem = str(data.get('kdz_semester', sems_t1[-1][2] if sems_t1 else ''))
-            bad = []
-            for r in sems_t1:
-                th, pr = int(r[5]) if r[5].isdigit() else 0, int(r[7]) if r[7].isdigit() else 0
-                kdz = att_h if r[2] == kdz_sem else 0
-                if int(r[3]) != th + pr + kdz:
-                    bad.append(f'c.{r[2]}: {r[3]} != {th}+{pr}+{kdz}')
-            check('12б-4. Т1: объём каждого семестра = теория + практ (+ КДЗ в семестре проведения)',
-                  not bad, '; '.join(bad))
+        sems_t1 = []
+        for ri in range(5, len(t1.rows)):
+            c0 = t1.cell(ri, 0).text.strip()
+            if c0 == 'МДК ' + data['mdk_code']:
+                sems_t1.append([t1.cell(ri, c).text.strip() for c in range(12)])
+        tot_row = None
+        for ri in range(len(t1.rows) - 1, 4, -1):
+            if t1.cell(ri, 0).text.strip() == 'Всего':
+                tot_row = [t1.cell(ri, c).text.strip() for c in range(12)]
+                break
+        att_h = data.get('attestation', {}).get('hours', 0)
+        ok_tot = (sum(int(r[3]) for r in sems_t1) == data['total_hours']
+                  and tot_row is not None and int(tot_row[3]) == data['total_hours'])
+        check('12б-1. Т1: Σ объёмов семестров = Всего = total_hours (КДЗ внутри семестра проведения)',
+              ok_tot, f'семестры {[r[3] for r in sems_t1]} vs {tot_row[3] if tot_row else "-"}')
+        ok_th = tot_row is not None and int(tot_row[5]) == (
+            sum(int(r[5]) for r in sems_t1) + att_h)
+        check('12б-2. Т1: теория Всего = Σ теорий семестров + КДЗ',
+              ok_th, f'{tot_row[5] if tot_row else "-"} != {sum(int(r[5]) for r in sems_t1)}+{att_h}'
+              if not ok_th else '')
+        ok_pr = tot_row is not None and int(tot_row[7]) == data['practice_hours']
+        check('12б-3. Т1: практика Всего = практике МДК по РП', ok_pr,
+              f'{tot_row[7] if tot_row else "-"} != {data["practice_hours"]}' if not ok_pr else '')
+        # 12б-4. Посеместровая арифметика: объём семестра проведения КДЗ = теория + практ + КДЗ;
+        #        для остальных семестров объём = теория + практ (ловит разрыв «16+48 ≠ 66»)
+        kdz_sem = str(data.get('kdz_semester', sems_t1[-1][2] if sems_t1 else ''))
+        bad = []
+        for r in sems_t1:
+            th, pr = int(r[5]) if r[5].isdigit() else 0, int(r[7]) if r[7].isdigit() else 0
+            kdz = att_h if r[2] == kdz_sem else 0
+            if int(r[3]) != th + pr + kdz:
+                bad.append(f'c.{r[2]}: {r[3]} != {th}+{pr}+{kdz}')
+        check('12б-4. Т1: объём каждого семестра = теория + практ (+ КДЗ в семестре проведения)',
+              not bad, '; '.join(bad))
         # 12в. Высоты строк: Т2 — шапка 20/230/1695, все строки с trHeight;
         #      Т1 — шапка 219/234/1758, номерная 237, данные 215
         def tr_heights(tbl):

@@ -333,11 +333,19 @@ def build_title(doc, d):
         ('_______ (%s);' % hour_word(d.get('self_hours')), False),
         (' ' * 33, False),  # хвостовое выравнивание как в эталоне
     ], style=Z1, align=L)
-    add_fillin_p(doc, [
-        ('промежуточная аттестация в форме __ ', False),
-        (att_form, True), ('   _', False), (str(att_hours), True), ('__(%s).' % hour_word(att_hours), False),
-    ], style=Z1, align=L)
-    add_p(doc, ' ' * 84 + '(указать форму)', style=Z1, align=L)
+    if _num(att_hours) and att_form:
+        add_fillin_p(doc, [
+            ('промежуточная аттестация в форме __ ', False),
+            (att_form, True), ('   _', False), (str(att_hours), True), ('__(%s).' % hour_word(att_hours), False),
+        ], style=Z1, align=L)
+        add_p(doc, ' ' * 84 + '(указать форму)', style=Z1, align=L)
+    else:
+        # МДК без собственной промежуточной аттестации (04.02/04.03 ОТП-41:
+        # аттестация только по ПМ.04 — экзамен по модулю ПА.04, вне часов МДК).
+        add_fillin_p(doc, [
+            ('промежуточная аттестация по МДК __ ', False),
+            (d.get('attestation_note', 'не предусмотрена'), True),
+        ], style=Z1, align=L)
     add_p(doc, '')
 
     # --- Цикловая комиссия ---
@@ -570,7 +578,10 @@ def build_table2(doc, d):
         h2 = att.get('t2_hours', att.get('hours', 2))
         cell_text(t.cell(ri, 0), str(n_lessons + 1), bold=False, align=C)
         cell_text(t.cell(ri, 1), row_name, bold=True, align=L)
+        att_prep = _num(att.get('practical_prep', 0))
         cell_text(t.cell(ri, 2), str(h2) if h2 else '', bold=True, align=C)
+        if att_prep:
+            cell_text(t.cell(ri, 3), str(att_prep), bold=True, align=C)
         ri += 1
 
     # --- Строка «Итого» (кол.4 = практ.подготовка по РП 3.2) ---
