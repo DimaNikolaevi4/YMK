@@ -194,6 +194,52 @@ def set_tr_heights(table, heights):
         th.set(qn('w:val'), str(val))
 
 
+def apply_header_text_direction(table, spec):
+    """Направление текста в ячейках шапки: spec = список строк,
+    каждая строка — список номеров grid-колонок (0-based), для которых
+    ставится w:textDirection w:val="btLr" (как в файле владельца 24.12.2026).
+
+    Важно: учитываются все w:tc строки, включая продолжения vMerge и
+    объединённые gridSpan-ячейки. Для вертикально объединённых ячеек
+    направление может стоять и в ячейке-продолжении (T1 R3C4 «Всего, часов»).
+    """
+    if not spec:
+        return
+    trs = table._tbl.findall(qn('w:tr'))
+    after_tags = {qn('w:tcFitText'), qn('w:vAlign'), qn('w:hideMark'),
+                  qn('w:headers'), qn('w:cellIns'), qn('w:cellDel'),
+                  qn('w:cellMerge')}
+    for ri, cols in enumerate(spec):
+        if not cols or ri >= len(trs):
+            continue
+        wanted = set(cols)
+        pos = 0
+        for tc in trs[ri].findall(qn('w:tc')):
+            tcPr = tc.find(qn('w:tcPr'))
+            gs = 1
+            if tcPr is not None:
+                gs_el = tcPr.find(qn('w:gridSpan'))
+                if gs_el is not None:
+                    gs = int(gs_el.get(qn('w:val')))
+            covered = set(range(pos, pos + gs))
+            pos += gs
+            if not (covered & wanted):
+                continue
+            if tcPr is None:
+                tcPr = OxmlElement('w:tcPr')
+                tc.insert(0, tcPr)
+            td = tcPr.find(qn('w:textDirection'))
+            if td is None:
+                td = OxmlElement('w:textDirection')
+                idx = len(tcPr)
+                for j, child in enumerate(list(tcPr)):
+                    if child.tag in after_tags:
+                        idx = j
+                        break
+                tcPr.insert(idx, td)
+            td.set(qn('w:val'), 'btLr')
+
+
 def _num(v):
     """'-'/''/None -> 0, иначе int."""
     if v in (None, '', '-'):
@@ -484,6 +530,9 @@ def build_table1(doc, d):
     set_tr_heights(t, {1: 219, 2: 234, 3: 1758, 4: 237,
                        **{i: 215 for i in range(5, total_rows)}})
     fix_widths(t, T1_WIDTHS)
+    hdir = (d.get('header_text_direction') or {}).get('t1')
+    if hdir:
+        apply_header_text_direction(t, hdir)
 
     # --- Подпись под Таблицей 1 (строго по эталону) ---
     att_form = att.get('form', '')
@@ -589,9 +638,21 @@ def build_table2(doc, d):
     cell_text(t.cell(ri, 2), str(d['total_hours']), bold=True, align=C)
     cell_text(t.cell(ri, 3), str(d.get('practical_prep_hours', d['practice_hours'])), bold=True, align=C)
 
-    # Высоты строк по эталону: шапка 20/230/1695, все остальные — 20
-    set_tr_heights(t, [20, 230, 1695] + [20] * (n_rows - 3))
+    # Высоты строк по эталону: шапка 20/230/1695, все остальные — 20.
+    # Индивидуальные высоты шапки: t2_header_heights [R0,R1,R2] (например,
+    # 03.01 КИП-31: 20/276/1695 после поворота текста шапки в Word) или
+    # только R2 через t2_header_height (1429 у совмещённых С-21-22).
+    th_list = d.get('t2_header_heights')
+    if th_list and len(th_list) >= 3:
+        h0, h1, h2 = [str(x) for x in th_list[:3]]
+    else:
+        h0, h1 = '20', '230'
+        h2 = str(d.get('t2_header_height', '1695'))
+    set_tr_heights(t, [h0, h1, h2] + ['20'] * (n_rows - 3))
     fix_widths(t, T2_WIDTHS)
+    hdir = (d.get('header_text_direction') or {}).get('t2')
+    if hdir:
+        apply_header_text_direction(t, hdir)
 
 
 # ======================================================================

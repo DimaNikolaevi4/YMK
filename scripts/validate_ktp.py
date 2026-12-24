@@ -413,10 +413,15 @@ def main():
                 out.append(th.get(W + 'val') if th is not None else None)
             return out
         h2 = tr_heights(t2)
-        h2_r2 = str(data.get('t2_header_height', '1695'))  # 1695 — эталон 05.02; 1429 — объединённые С-21-22
-        ok = (len(h2) >= 4 and h2[0] == '20' and h2[1] == '230' and h2[2] == h2_r2
+        th_list = data.get('t2_header_heights')
+        if th_list and len(th_list) >= 3:
+            exp0, exp1, exp2 = [str(x) for x in th_list[:3]]
+        else:
+            exp0, exp1 = '20', '230'
+            exp2 = str(data.get('t2_header_height', '1695'))  # 1695 — эталон 05.02; 1429 — совмещённые С-21-22; 276 — 03.01 КИП-31
+        ok = (len(h2) >= 4 and h2[0] == exp0 and h2[1] == exp1 and h2[2] == exp2
               and all(v is not None for v in h2))
-        check(f'12в-1. Т2: высоты строк по эталону (20/230/{h2_r2}, все строки заданы)',
+        check(f'12в-1. Т2: высоты строк по эталону ({exp0}/{exp1}/{exp2}, все строки заданы)',
               ok, f'первые 4: {h2[:4]}, без высоты: {[i for i, v in enumerate(h2) if v is None][:5]}')
         h1 = tr_heights(t1)
         ok = (len(h1) >= 12 and h1[1] == '219' and h1[2] == '234' and h1[3] == '1758'
